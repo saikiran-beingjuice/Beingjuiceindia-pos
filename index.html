@@ -71,6 +71,13 @@ input,select,textarea{font-family:inherit;font-size:15px;color:var(--ink)}
 .nav-btn .ic{width:22px;text-align:center}
 .nav-badge{margin-left:auto;background:var(--mango);color:var(--navy);font-size:12px;font-weight:800;border-radius:999px;padding:1px 8px}
 .nav-btn.active .nav-badge{background:#fff;color:var(--berry-deep)}
+.selfie-box{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:150px;border:2px dashed var(--line);border-radius:16px;cursor:pointer;text-align:center;padding:10px;background:var(--cream,#FFF7F0)}
+.selfie-box img{width:150px;height:150px;object-fit:cover;border-radius:50%}
+.shift-grid td,.shift-grid th{padding:6px}
+.shift-cell{width:100%;min-width:92px;min-height:48px;border:1px dashed var(--line);border-radius:10px;background:transparent;cursor:pointer;font:inherit;color:var(--muted,#6A7B83);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px}
+.shift-cell.on{border-style:solid;border-color:var(--berry);background:#FDE7EF;color:var(--navy)}
+.shift-cell span{font-size:11px;max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.diet{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.diet span{font-size:11px;background:#EEF6E0;color:#3F5A12;border-radius:999px;padding:1px 7px}
 .steps{display:flex;gap:6px;margin:14px 0}.steps div{flex:1;text-align:center;font-size:12px;font-weight:700;color:var(--muted)}
 .steps div i{display:block;height:6px;border-radius:999px;background:var(--line);margin-bottom:6px}
 .steps div.done{color:var(--leaf)}.steps div.done i{background:var(--leaf)}
@@ -382,7 +389,9 @@ tr:last-child td{border-bottom:none}
       <span class="pill berry hidden" id="demo-pill">Sample data, nothing is saved</span>
       <div class="store-chip"><span id="store-emoji">📍</span>
         <select id="store-select" onchange="changeStore(this.value)" aria-label="Store"></select>
+        <button id="store-star" class="link-btn" style="display:none;white-space:nowrap" onclick="setDefaultStore(state.storeId)" title="Open the app here every time you sign in">☆ Make default</button>
       </div>
+      <button class="btn sm" id="clock-btn" style="display:none;white-space:nowrap" onclick="clockFlow()">🕐 Clock in</button>
       <div class="clock" id="clock"></div>
     </div>
 
@@ -440,6 +449,8 @@ tr:last-child td{border-bottom:none}
       <section class="view" id="v-settings"></section>
       <section class="view" id="v-books"></section>
       <section class="view" id="v-payroll"></section>
+      <section class="view" id="v-attendance"></section>
+      <section class="view" id="v-queue"></section>
     </div>
   </main>
 </div>
@@ -518,11 +529,12 @@ const PERMS = [
   ['menu', 'Menu, boosters and recipes', 'Setup'], ['stock', 'Stock and restocking', 'Setup'],
   ['outlets', 'Outlets and events', 'Setup'], ['settings', 'Payment settings', 'Setup'],
   ['accounting', 'Keep the books: journals, bank, chart of accounts, bill coding', 'Accounting'], ['accounting_view', 'See accounting reports (view only)', 'Accounting'],
-  ['payroll', 'Prepare payroll: employees, pay runs (sees salaries)', 'Payroll'], ['payroll_approve', 'Approve and pay salaries, give advances', 'Payroll']
+  ['payroll', 'Prepare payroll: employees, pay runs (sees salaries)', 'Payroll'], ['payroll_approve', 'Approve and pay salaries, give advances', 'Payroll'],
+  ['attendance', 'Manage attendance: shifts, leave, fixing records, selfies', 'Team']
 ];
 const ACCESS_PRESETS = {
   'Barista':       { perms: ['pos', 'sales_view', 'expense_submit'], limit: null },
-  'Store manager': { perms: ['pos', 'sales_view', 'void_bills', 'expense_submit', 'expense_approve', 'reports', 'menu', 'stock'], limit: 5000 },
+  'Store manager': { perms: ['pos', 'sales_view', 'void_bills', 'expense_submit', 'expense_approve', 'reports', 'menu', 'stock', 'attendance'], limit: 5000 },
   'Finance':       { perms: ['expense_submit', 'expense_view_all', 'expense_approve', 'expense_pay', 'reports', 'accounting_view'], limit: null },
   'Approver':      { perms: ['expense_submit', 'expense_approve'], limit: 2000 },
   'Accountant':    { perms: ['accounting', 'accounting_view', 'expense_view_all', 'reports'], limit: null },
@@ -546,7 +558,7 @@ const isAll = () => state.storeId === ALL;
 const scopeStores = () => state.stores.filter(s => inScope(s.id));
 // The outlets the current reports cover: one outlet, or all of them.
 const storeFilterIds = () => isAll() ? scopeStores().map(s => String(s.id)) : [String(state.storeId)];
-const SINGLE_OUTLET_VIEWS = { pos: 'take orders', menu: 'edit the menu', boosters: 'edit boosters', recipes: 'edit recipes' };
+const SINGLE_OUTLET_VIEWS = { queue: 'see guest orders', pos: 'take orders', menu: 'edit the menu', boosters: 'edit boosters', recipes: 'edit recipes' };
 function pickOutletHTML(what) {
   const list = scopeStores().filter(s => !isEvent(s) || ['live', 'upcoming'].includes(eventState(s)[0]));
   return `<div class="panel"><h3>Pick an outlet to ${what}</h3><p class="sub">You're looking at all outlets together. This screen works one outlet at a time.</p>
@@ -708,17 +720,17 @@ async function enterApp() {
   $('me-av').textContent = initials(state.me.name); $('me-av').style.background = colorFor(state.me.name);
   $('me-name').textContent = state.me.name; $('me-role').textContent = accessLabel(state.me);
   await loadStores();
-  if (state.me.store_id && state.stores.some(s => sameId(s.id, state.me.store_id))) state.storeId = String(state.me.store_id);
-  if (isAll() || !inScope(state.storeId)) { const first = state.stores.find(s => inScope(s.id)); if (first) state.storeId = String(first.id); }
+  state.storeId = startStoreId();
   if (!can('pos') && scopeStores().length > 1) state.storeId = ALL;   // office roles (finance, accountant) start on all outlets
   renderStoreSelect(); renderNav(); applyStorePresets();
   await Promise.all([loadSettings(), refreshStore(), loadCategories()]);
   renderTicket(); go('pos');
   if (state.me.must_change_pin) myAccountModal(true);
+  loadMyAtt(); pollQueue(true);
   checkSchema();
 }
 // The app needs database version 7. If Supabase is behind, tell admins exactly what to do.
-const NEEDED_SCHEMA = 9;
+const NEEDED_SCHEMA = 11;
 async function checkSchema() {
   if (state.demo) return;
   const { data, error } = await db.rpc('btj_schema_version');
@@ -731,7 +743,7 @@ async function checkSchema() {
   bar.innerHTML = `<div style="background:var(--red);color:#fff;padding:10px 24px;font-weight:600;font-size:14px">⚠️ ${esc(msg)}</div>`;
 }
 function logout() {
-  state.me = null; state.pin = null; state.cart = []; pinBuf = '';
+  state.me = null; state.pin = null; state.cart = []; pinBuf = ''; state.myAtt = null; state.guestOrder = null; renderClockBtn(); setQueueBadge(0);
   closeModal(); renderTicket();
   $('login').classList.remove('hidden'); backToStaff(); loadLoginStaff();
 }
@@ -742,6 +754,8 @@ function logout() {
 const NAV = [
   { g:'Counter', items:[
     ['pos','🍹','Take orders', () => can('pos')],
+    ['queue','📲','Guest orders', () => can('pos')],
+    ['attendance','🕐','Attendance', () => true],
     ['sales','🧾','Sales log', () => can('sales_view')],
     ['expense','💸','Bills & expenses', () => can('expense_submit') || can('expense_view_all') || can('expense_approve') || can('expense_pay')] ] },
   { g:'Insights', items:[
@@ -767,7 +781,7 @@ const allowedViews = () => NAV.flatMap(g => g.items.filter(i => i[3]()).map(i =>
 function renderNav() {
   $('nav').innerHTML = NAV.map(g => {
     const items = g.items.filter(i => i[3]()); if (!items.length) return '';
-    return `<div class="nav-group">${g.g}</div>` + items.map(([v, ic, label]) => `<button class="nav-btn" data-v="${v}" onclick="go('${v}')"><span class="ic">${ic}</span>${label}${v === 'expense' ? '<span class="nav-badge hidden" id="bill-badge"></span>' : ''}</button>`).join('');
+    return `<div class="nav-group">${g.g}</div>` + items.map(([v, ic, label]) => `<button class="nav-btn" data-v="${v}" onclick="go('${v}')"><span class="ic">${ic}</span>${label}${v === 'expense' ? '<span class="nav-badge hidden" id="bill-badge"></span>' : ''}${v === 'queue' ? '<span class="nav-badge hidden" id="queue-badge"></span>' : ''}</button>`).join('');
   }).join('');
   refreshBillBadge();
 }
@@ -792,6 +806,24 @@ setInterval(() => { $('clock').textContent = new Date().toLocaleString('en-IN', 
 /* =========================================================
    STORES & DATA
    ========================================================= */
+// Where the app opens: your default outlet, else an open outlet you work at, else a live event, else a kitchen.
+function startStoreId() {
+  const ok = s => s && s.is_active !== false && inScope(s.id);
+  const home = state.stores.find(s => sameId(s.id, state.me?.store_id));
+  if (ok(home) && (!isEvent(home) || eventState(home)[0] === 'live')) return String(home.id);
+  const pick = state.stores.find(s => ok(s) && !isEvent(s) && s.kind !== 'kitchen')
+    || state.stores.find(s => ok(s) && isEvent(s) && eventState(s)[0] === 'live')
+    || state.stores.find(s => ok(s) && s.kind === 'kitchen')
+    || state.stores.find(s => ok(s) && isEvent(s) && eventState(s)[0] === 'upcoming')
+    || state.stores.find(ok);
+  return pick ? String(pick.id) : state.storeId;
+}
+async function setDefaultStore(id) {
+  const { error } = await db.rpc('set_my_default_store', { p_staff_id: String(state.me.id), p_pin: state.pin, p_store_id: id || null });
+  if (error) return toast(error.message, 'err');
+  state.me.store_id = id || null; renderStoreSelect();
+  toast(id ? `The app will now open on ${storeById(id)?.name} for you` : 'Default cleared', 'ok');
+}
 async function loadStores() {
   const { data, error } = await db.from('stores').select('*').order('created_at');
   if (fail(error, 'Loading stores')) return;
@@ -817,6 +849,8 @@ function renderStoreSelect() {
     (storeOptions(state.storeId, { switcher: true }) || '<option>No outlets yet</option>');
   sel.disabled = sel.options.length <= 1;
   $('store-emoji').textContent = isAll() ? '🌐' : storeEmoji(currentStore());
+  const star = $('store-star'), cs = currentStore();
+  if (star) star.style.display = state.me && !isAll() && cs && !isEvent(cs) && !sameId(cs.id, state.me.store_id) ? '' : 'none';
 }
 // Inside an event, reports default to "Whole event"; back at an outlet they return to normal.
 function applyStorePresets() {
@@ -830,7 +864,7 @@ async function changeStore(id) {
   if (state.cart.length && !(await confirmBox('Switch store?', 'The current order will be cleared.', 'Switch store'))) { renderStoreSelect(); return; }
   state.storeId = id; state.cart = []; state.checkoutRef = null; renderTicket();
   applyStorePresets(); renderStoreSelect();
-  await refreshStore(); go(state.view);
+  await refreshStore(); go(state.view); pollQueue(true);
 }
 async function refreshStore() {
   if (!state.storeId) return;
@@ -923,7 +957,7 @@ function addLine(d, addons) {
 function changeQty(i, delta) { state.checkoutRef = null; const l = state.cart[i]; l.qty += delta; if (l.qty <= 0) state.cart.splice(i, 1); renderTicket(); renderMenu(); }
 async function clearTicket() {
   if (state.cart.length && !(await confirmBox('Clear this order?', 'All drinks in the current order will be removed.', 'Clear order', true))) return;
-  state.cart = []; state.discount = 0; state.checkoutRef = null; $('cust-phone').value = ''; $('cust-name').value = ''; $('cust-hint').className = 'hidden';
+  state.cart = []; state.discount = 0; state.checkoutRef = null; state.guestOrder = null; $('cust-phone').value = ''; $('cust-name').value = ''; $('cust-hint').className = 'hidden';
   renderTicket(); renderMenu();
 }
 function totals() {
@@ -1056,6 +1090,7 @@ async function placeOrder() {
   }
   if (data.repeat) toast('This order was already saved. Showing that bill.', 'ok');
   state.lastOrder = { ...data, phone, lines: state.cart.map(l => ({ ...l })) };
+  if (state.guestOrder) linkGuestAfterSale(data.order.id);
   state.cart = []; state.discount = 0; state.checkoutRef = null; state.payMode = 'UPI';
   $('cust-phone').value = ''; $('cust-name').value = ''; $('cust-hint').className = 'hidden'; lastLookup = '';
   renderTicket(); renderMenu(); closeTicket();
@@ -1063,10 +1098,15 @@ async function placeOrder() {
   showSuccess();
   refreshStore();
 }
-function showSuccess() {
+function waBillHref() {
   const o = state.lastOrder.order;
   const bill = `Be the Juice\nReceipt ${o.receipt_no}\n` + state.lastOrder.lines.map(l => `${l.qty} x ${l.name}${l.addons.length ? ' (+' + l.addons.map(a => a.name).join(', ') + ')' : ''}  ${inr(l.unit * l.qty)}`).join('\n') +
-    (Number(o.discount_amount) ? `\nDiscount  -${inr(o.discount_amount)}` : '') + `\nTotal  ${inr(o.total_amount)} (${o.payment_method})\nThank you! Real fruit. No apologies.`;
+    (Number(o.discount_amount) ? `\nDiscount  -${inr(o.discount_amount)}` : '') + `\nTotal  ${inr(o.total_amount)} (${o.payment_method})` +
+    (state.lastOrder.cup ? `\nSee your drink: ${state.lastOrder.cup}` : '') + `\nThank you! Real fruit. No apologies.`;
+  return `https://wa.me/91${state.lastOrder.phone}?text=${encodeURIComponent(bill)}`;
+}
+function showSuccess() {
+  const o = state.lastOrder.order;
   openModal(`
     <div style="text-align:center">
       <div class="success-ring">✓</div>
@@ -1074,7 +1114,10 @@ function showSuccess() {
       <p class="sub">Receipt ${esc(o.receipt_no)}, ${inr(o.total_amount)} by ${esc(o.payment_method)}</p>
       ${o.payment_method === 'CASH' && Number(o.change_due) > 0 ? `<div class="change" style="margin-bottom:12px"><span>Give change</span><b style="color:var(--leaf)">${inr(o.change_due)}</b></div>` : ''}
     </div>
-    <a class="btn ghost block" target="_blank" rel="noopener" href="https://wa.me/91${state.lastOrder.phone}?text=${encodeURIComponent(bill)}">Send bill on WhatsApp</a>
+    <div id="cup-prev" style="margin-bottom:10px"></div>
+    <label class="btn ghost block" id="cup-btn" for="cup-file" style="margin-bottom:8px">📸 Photo of the cup</label>
+    <input type="file" id="cup-file" accept="image/*" capture="environment" style="display:none" onchange="snapCup(this)">
+    <a class="btn ghost block" id="wa-bill" target="_blank" rel="noopener" href="${waBillHref()}">Send bill on WhatsApp</a>
     <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Next order</button><button class="btn berry" onclick="openFeedback()">Ask for feedback</button></div>`);
 }
 
@@ -1834,7 +1877,7 @@ RENDER.menu = function () {
     <div class="menu-grid">${state.drinks.map((d, i) => `
       <div class="admin-card ${d.is_active === false ? 'off' : ''}">
         <img src="${esc(d.image_url || IMG_DRINK)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
-        <div class="b"><b>${esc(d.name)}</b><span class="muted small">${esc(d.category || 'Other')}, ${d.calories || '—'} kcal</span>
+        <div class="b"><b>${esc(d.name)}</b><span class="muted small">${esc(d.category || 'Other')}, ${d.calories || '—'} kcal</span>${dietTags(d).length ? `<div class="diet">${dietTags(d).map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
           <div class="row"><span class="money" style="color:var(--berry);font-size:18px">${inr(d.base_price)}</span><span class="spacer"></span>
             ${(d.recipe_items || []).length ? '<span class="pill ok">Recipe set</span>' : '<span class="pill low">No recipe</span>'}</div>
           <div class="row" style="margin-top:auto"><button class="btn ghost sm" onclick="drinkModal(${i})">Edit</button>
@@ -1850,13 +1893,18 @@ function drinkModal(i) {
       <div class="field"><label for="d-kcal">Calories</label><input class="input" id="d-kcal" type="number" value="${esc(d.calories ?? 140)}"></div></div>
     <div class="field"><label for="d-cat">Category</label><input class="input" id="d-cat" list="d-cats" value="${esc(d.category || '')}" placeholder="Hydration"><datalist id="d-cats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
     <div class="field"><label for="d-img">Photo ${i == null ? '' : '(leave empty to keep the current one)'}</label><input class="input" id="d-img" type="file" accept="image/*"></div>
+    <div class="fb-card" style="padding:12px"><div class="row"><h4 style="margin:0">Diet tags</h4><span class="spacer"></span>${i == null ? '' : `<button class="link-btn" onclick="dietFromRecipe(${i})">Fill from recipe</button>`}</div>
+      <p class="small muted" style="margin:4px 0 8px">Guests filter the menu by these on their phones.</p>
+      <div class="grid g2" style="gap:10px"><div class="field"><label for="d-vegan">Vegan</label>${triSel('d-vegan', d.is_vegan)}</div><div class="field"><label for="d-sugar">No added sugar</label>${triSel('d-sugar', d.no_added_sugar)}</div></div>
+      <div class="small" style="margin-bottom:4px">Contains</div><div class="row" style="flex-wrap:wrap">${ALLERGENS.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" class="d-al" value="${k}" ${(d.allergens || []).includes(k) ? 'checked' : ''} style="width:17px;height:17px;accent-color:var(--berry)"> ${l}</label>`).join('')}</div></div>
     <div class="modal-actions">${i == null ? '' : `<button class="btn danger" onclick="deleteDrink(${i})">Delete</button>`}<button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn berry" id="d-save" onclick="saveDrink(${i ?? 'null'})">Save drink</button></div>`);
 }
 async function saveDrink(i) {
   const name = $('d-name').value.trim(), price = parseFloat($('d-price').value);
   if (!name || !(price >= 0)) return toast('Add a name and a price', 'err');
   $('d-save').disabled = true;
-  const payload = { name, base_price: price, calories: parseInt($('d-kcal').value) || null, category: $('d-cat').value.trim() || 'Other' };
+  const payload = { name, base_price: price, calories: parseInt($('d-kcal').value) || null, category: $('d-cat').value.trim() || 'Other',
+    is_vegan: triVal('d-vegan'), no_added_sugar: triVal('d-sugar'), allergens: [...document.querySelectorAll('.d-al:checked')].map(c => c.value) };
   const img = await upload($('d-img')); if (img) payload.image_url = img;
   const q = i == null ? db.from('drinks').insert({ ...payload, store_id: state.storeId, is_active: true }) : db.from('drinks').update(payload).eq('id', state.drinks[i].id);
   const { error } = await q;
@@ -2247,13 +2295,21 @@ function itemModal(key, kind) {
       <div class="field"><label for="it-cat">Group</label><select class="input" id="it-cat">${ITEM_CATS.map(c => `<option ${i.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div></div>
     <div class="grid g2" style="gap:10px"><div class="field"><label for="it-reorder">Warn when below (in its unit)</label><input class="input" id="it-reorder" type="number" min="0" value="${esc(i.reorder_level || 0)}"></div>
       <div class="field"><label for="it-bill">When bought, the bill goes to</label><select class="input" id="it-bill"><option value="">Not bought directly</option>${EXPENSE_CATS.map(([v, ic, l]) => `<option value="${esc(v)}" ${i.bill_category === v ? 'selected' : ''}>${ic} ${l}</option>`).join('')}</select></div></div>
+    <div class="fb-card" style="padding:12px"><h4 style="margin:0 0 6px">Diet details</h4><p class="small muted" style="margin:0 0 8px">Used to tag drinks for guests' diet filters.</p>
+      <div class="row" style="flex-wrap:wrap"><label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="it-vegan" ${i.is_vegan !== false ? 'checked' : ''} style="width:17px;height:17px;accent-color:var(--berry)"> Vegan</label>
+        <label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="it-sugar" ${i.has_added_sugar ? 'checked' : ''} style="width:17px;height:17px;accent-color:var(--berry)"> Has added sugar</label></div>
+      <div class="small" style="margin:8px 0 4px">Contains</div><div class="row" style="flex-wrap:wrap">${ALLERGENS.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" class="it-al" value="${k}" ${(i.allergens || []).includes(k) ? 'checked' : ''} style="width:17px;height:17px;accent-color:var(--berry)"> ${l}</label>`).join('')}</div></div>
     ${key ? `<label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="it-hide" ${i.is_active ? '' : 'checked'} style="width:18px;height:18px;accent-color:var(--berry)"> Hide from lists</label>` : ''}
     <div class="modal-actions">${key && isAdmin() ? `<button class="btn danger" onclick="deleteItemsFlow(['${esc(key)}'])">Delete</button>` : ''}<button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn berry" onclick="saveItem(${key ? `'${esc(key)}'` : 'null'})">Save</button></div>`);
 }
 async function saveItem(key) {
   const p = { name: $('it-name').value.trim(), kind: $('it-kind').value, unit: $('it-unit').value, category: $('it-cat').value, reorder_level: $('it-reorder').value, bill_category: $('it-bill').value, is_active: !($('it-hide')?.checked) };
+  const diet = { v: $('it-vegan').checked, s: $('it-sugar').checked, a: [...document.querySelectorAll('.it-al:checked')].map(c => c.value) };
   const { data, error } = await invRpc('save_stock_item', { p_key: key, p });
-  if (error) return toast(error.message, 'err'); closeModal(); toast(`${p.name} saved`, 'ok');
+  if (error) return toast(error.message, 'err');
+  const dr = await invRpc('set_item_diet', { p_key: data.key, p_vegan: diet.v, p_added_sugar: diet.s, p_allergens: diet.a });
+  if (dr.error) toast('Saved, but diet details were not: ' + dr.error.message, 'err');
+  closeModal(); toast(`${p.name} saved`, 'ok');
   await loadStock();
   if (!key && p.kind === 'pack') return packRecipeModal(data.key);
   if (state.view === 'inventory') RENDER.inventory(); else if (state.view === 'recipes') RENDER.recipes();
@@ -2406,7 +2462,7 @@ RENDER.stores = async function () {
           <div style="font-size:22px;font-weight:800">${esc((s.open_time || '08:00').slice(0, 5))} to ${esc((s.close_time || '22:30').slice(0, 5))}</div>
           <div class="row" style="gap:4px;margin:10px 0 14px">${DAYS.map(d => `<span class="pill ${days.includes(d) ? 'berry' : ''}" style="${days.includes(d) ? '' : 'opacity:.4'}">${d}</span>`).join('')}</div>
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;margin-bottom:14px">${miniStat('All-time sales', inr(x.revenue))}${miniStat('Orders', Number(x.orders).toLocaleString('en-IN'))}${miniStat('Events run', evs)}</div>
-          <div class="row"><button class="btn ghost sm" onclick="storeModal('${esc(s.id)}')">Edit</button>${here ? '<span class="pill berry">You are here</span>' : `<button class="btn sm" onclick="useStore('${esc(s.id)}')">Switch to this outlet</button>`}</div>
+          <div class="row"><button class="btn ghost sm" onclick="storeModal('${esc(s.id)}')">Edit</button>${s.kind !== 'kitchen' ? `<button class="btn ghost sm" onclick="guestQR('${esc(s.id)}')">📱 Guest QR</button>` : ''}${here ? '<span class="pill berry">You are here</span>' : `<button class="btn sm" onclick="useStore('${esc(s.id)}')">Switch to this outlet</button>`}</div>
         </div>`; }).join('') || `<div class="panel">${emptyState('No outlets yet', 'Add your first outlet.')}</div>`}</div>`;
     return;
   }
@@ -2432,7 +2488,7 @@ RENDER.stores = async function () {
         <div style="font-weight:700">${fmtDT(e.event_start)} to ${fmtDT(e.event_end)}</div>
         ${e.organiser ? `<div class="small muted">Organiser: ${esc(e.organiser)}</div>` : ''}${e.notes ? `<div class="small muted">${esc(e.notes)}</div>` : ''}
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;margin:14px 0">${miniStat('Sales', inr(x.revenue))}${miniStat('Orders', x.orders)}${miniStat('Avg bill', inr(x.orders ? x.revenue / x.orders : 0))}</div>
-        <div class="row"><button class="btn ghost sm" onclick="eventModal('${esc(e.id)}')">Edit</button>${here ? '<span class="pill berry">You are here</span>' : `<button class="btn sm" onclick="useStore('${esc(e.id)}')">Switch to this event</button>`}</div>
+        <div class="row"><button class="btn ghost sm" onclick="eventModal('${esc(e.id)}')">Edit</button><button class="btn ghost sm" onclick="guestQR('${esc(e.id)}')">📱 Guest QR</button>${here ? '<span class="pill berry">You are here</span>' : `<button class="btn sm" onclick="useStore('${esc(e.id)}')">Switch to this event</button>`}</div>
       </div>`; }).join('') || `<div class="panel">${emptyState(state.eventFilter === 'past' ? 'No past events yet' : 'No live or upcoming events', 'Tap "+ Add event" to set one up. It gets its own menu, stock, staff and sales.')}</div>`}</div>
     ${ranked.length ? `<div class="panel"><h3>Sales by event</h3><p class="sub">Every event compared. Voided bills are left out.</p>
       ${hbars(ranked.map(w => ({ k: w.e.name, v: Number(w.x.revenue), o: w.x.orders })), (v, r) => `${inr(v)}<span class="muted small"> · ${r.o} orders</span>`)}</div>` : ''}`;
@@ -2459,7 +2515,14 @@ function eventModal(id) {
           ${state.stores.filter(isEvent).map(s => `<option value="${esc(s.id)}">Copy from an earlier event: ${esc(s.name)}</option>`).join('')}
           <option value="">Start with an empty menu</option></select>
         <span class="small muted">Event prices can then be changed in Menu without touching the outlet. Stock starts at zero: use Stock, then Restock, to record what you take to the event.</span></div>`}
-    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn berry" id="ev-save" onclick="saveEvent(${id ? `'${esc(id)}'` : 'null'})">Save event</button></div>`);
+${(() => { const s = e; return `    <div class="fb-card" style="padding:12px"><h4 style="margin:0 0 6px">Location and guest ordering</h4>
+      <div class="row"><span class="small" id="pin-txt">${s.lat != null ? `📍 Pinned (${Number(s.lat).toFixed(5)}, ${Number(s.lng).toFixed(5)})` : 'Not pinned yet. Pin it when you reach the venue, so staff clock in there.'}</span><span class="spacer"></span>
+        <button class="btn ghost sm" onclick="pinHere()">Pin to where I am now</button></div>
+      <input type="hidden" id="s-lat" value="${esc(s.lat ?? '')}"><input type="hidden" id="s-lng" value="${esc(s.lng ?? '')}">
+      <div class="grid g2" style="gap:10px;margin-top:8px"><div class="field"><label for="s-radius">Clock-in allowed within (metres)</label><input class="input" id="s-radius" type="number" min="30" max="2000" value="${esc(s.geofence_m || 100)}"></div>
+        <div class="field"><label for="s-guest">Guests order from their phones</label><select class="input" id="s-guest"><option value="0" ${s.guest_ordering ? '' : 'selected'}>Off</option><option value="1" ${s.guest_ordering ? 'selected' : ''}>On (QR code)</option></select></div></div></div>
+`; })()}
+    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn berry" id="ev-save" onclick="saveEvent(${id ? `'${esc(id)}'` : 'null'})">Save event</button></div>`, true);
 }
 async function saveEvent(id) {
   const name = $('ev-name').value.trim(); if (!name) return toast('Add an event name', 'err');
@@ -2467,7 +2530,7 @@ async function saveEvent(id) {
   if (!start || !end) return toast('Add when the event starts and ends', 'err');
   if (end <= start) return toast('The end has to be after the start', 'err');
   const parent = $('ev-parent').value || null, po = state.stores.find(s => sameId(s.id, parent));
-  const payload = { name, kind: 'event', parent_store_id: parent, venue: $('ev-venue').value.trim(), organiser: $('ev-org').value.trim(), notes: $('ev-notes').value.trim(), event_start: start, event_end: end, city: po?.city || 'Hyderabad' };
+  const payload = { name, kind: 'event', parent_store_id: parent, venue: $('ev-venue').value.trim(), organiser: $('ev-org').value.trim(), notes: $('ev-notes').value.trim(), event_start: start, event_end: end, city: po?.city || 'Hyderabad', ...locPayload() };
   $('ev-save').disabled = true;
   if (id) {
     payload.is_active = $('ev-active').value === '1';
@@ -2482,6 +2545,15 @@ async function saveEvent(id) {
   closeModal(); toast(`${name} saved`, 'ok'); await loadStores(); state.storesTab = 'events'; RENDER.stores();
 }
 
+async function pinHere() {
+  $('pin-txt').textContent = '📍 Finding your location…';
+  const p = await getPosition();
+  if (!p) { $('pin-txt').textContent = 'Location is off. Allow location for this site in your browser and try again.'; return; }
+  $('s-lat').value = p.lat.toFixed(6); $('s-lng').value = p.lng.toFixed(6);
+  $('pin-txt').textContent = `📍 Pinned here (±${p.acc} m). Save to keep it.`;
+}
+const locPayload = () => ({ lat: $('s-lat').value === '' ? null : Number($('s-lat').value), lng: $('s-lng').value === '' ? null : Number($('s-lng').value),
+  geofence_m: Math.min(2000, Math.max(30, parseInt($('s-radius').value) || 100)), guest_ordering: $('s-guest').value === '1' });
 function storeModal(id, kind) {
   const s = id ? state.stores.find(x => sameId(x.id, id)) : { operating_days: DAYS.join(','), open_time: '08:00', close_time: '22:30', kind: kind || 'outlet' };
   state.storeKind = s.kind || 'outlet';
@@ -2495,12 +2567,18 @@ function storeModal(id, kind) {
     <div class="field"><label>Open on</label><div class="quick" id="s-days">${DAYS.map(d => `<button class="${days.includes(d) ? 'on' : ''}" data-d="${d}" onclick="this.classList.toggle('on')">${d}</button>`).join('')}</div></div>
     ${!id ? `<div class="field"><label for="s-copy">Menu</label><select class="input" id="s-copy"><option value="">Start with an empty menu</option>${state.stores.filter(x => !isEvent(x)).map(x => `<option value="${esc(x.id)}">Copy menu and recipes from ${esc(x.name)}</option>`).join('')}</select></div>`
       : `<div class="field"><label for="s-active">Status</label><select class="input" id="s-active"><option value="1" ${s.is_active !== false ? 'selected' : ''}>Trading</option><option value="0" ${s.is_active === false ? 'selected' : ''}>Closed for good</option></select></div>`}
-    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn berry" onclick="saveStore(${id ? `'${esc(id)}'` : 'null'})">Save outlet</button></div>`);
+    <div class="fb-card" style="padding:12px"><h4 style="margin:0 0 6px">Location and guest ordering</h4>
+      <div class="row"><span class="small" id="pin-txt">${s.lat != null ? `📍 Pinned (${Number(s.lat).toFixed(5)}, ${Number(s.lng).toFixed(5)})` : 'Not pinned yet. Staff can clock in from anywhere until it is.'}</span><span class="spacer"></span>
+        <button class="btn ghost sm" onclick="pinHere()">Pin to where I am now</button></div>
+      <input type="hidden" id="s-lat" value="${esc(s.lat ?? '')}"><input type="hidden" id="s-lng" value="${esc(s.lng ?? '')}">
+      <div class="grid g2" style="gap:10px;margin-top:8px"><div class="field"><label for="s-radius">Clock-in allowed within (metres)</label><input class="input" id="s-radius" type="number" min="30" max="2000" value="${esc(s.geofence_m || 100)}"></div>
+        <div class="field"><label for="s-guest">Guests order from their phones</label><select class="input" id="s-guest"><option value="0" ${s.guest_ordering ? '' : 'selected'}>Off</option><option value="1" ${s.guest_ordering ? 'selected' : ''}>On (QR code)</option></select></div></div></div>
+    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn berry" onclick="saveStore(${id ? `'${esc(id)}'` : 'null'})">Save outlet</button></div>`, true);
 }
 async function saveStore(id) {
   const name = $('s-name').value.trim(); if (!name) return toast('Add an outlet name', 'err');
   const payload = { name, location_tag: $('s-tag').value.trim(), city: $('s-city').value.trim(), open_time: $('s-open').value, close_time: $('s-close').value,
-    operating_days: [...document.querySelectorAll('#s-days button.on')].map(b => b.dataset.d).join(',') };
+    operating_days: [...document.querySelectorAll('#s-days button.on')].map(b => b.dataset.d).join(','), ...locPayload() };
   if (!id) {
     const { data, error } = await db.from('stores').insert({ ...payload, kind: state.storeKind || 'outlet', is_active: true }).select().single();
     if (fail(error, 'Adding outlet')) return;
@@ -3140,6 +3218,7 @@ async function payRunDetail(id) {
     <div class="row" style="margin-bottom:14px"><button class="btn ghost sm" onclick="state.pay.run=null;RENDER.payroll()">← All pay runs</button><h2 style="margin:0 8px">${monthLabel(r.period)}</h2>
       <span class="pill ${RUN_ST[r.status][1]}">${RUN_ST[r.status][0]}</span><span class="spacer"></span>
       <button class="btn ghost sm" onclick="exportRun()">Download</button>
+      ${r.status === 'draft' && can('payroll') ? `<button class="btn ghost sm" onclick="refreshPayAtt()">Refresh from attendance</button>` : ''}
       ${r.status === 'draft' && can('payroll') ? `<button class="btn ghost sm" onclick="reopenRun(true)">Cancel run</button>` : ''}
       ${r.status === 'approved' && isAdmin() ? `<button class="btn ghost sm" onclick="reopenRun(false)">Reopen</button>` : ''}
       ${r.status === 'draft' && can('payroll_approve') ? `<button class="btn berry" onclick="approveRun()">Approve pay run</button>` : ''}
@@ -3156,7 +3235,7 @@ async function payRunDetail(id) {
       <th>Employee</th><th>Days worked</th><th>Paid leave</th><th>Incentive</th><th>Advance recovery</th><th>Other deductions</th>
       <th style="text-align:right">Gross</th><th style="text-align:right">PF</th><th style="text-align:right">ESI</th><th style="text-align:right">PT</th><th style="text-align:right">Take-home</th><th></th></tr></thead><tbody>
       ${L.map(l => `<tr id="pl-${esc(l.id)}">${payable ? `<td>${l.status === 'pending' && Number(l.net_pay) > 0 ? `<input type="checkbox" class="pl-pick" value="${esc(l.id)}">` : ''}</td>` : ''}
-        <td><b>${esc(l.name)}</b><div class="small muted">${esc(l.designation || '')}${l.designation ? ', ' : ''}${rateText(l)}, ${esc(storeById(l.store_id)?.name || '')}</div>
+        <td><b>${esc(l.name)}</b><div class="small muted">${esc(l.designation || '')}${l.designation ? ', ' : ''}${rateText(l)}, ${esc(storeById(l.store_id)?.name || '')}</div>${l.note ? `<div class="small" style="color:var(--navy)">🕐 ${esc(l.note)}</div>` : ''}
           ${Number(l.advance_balance) > 0 ? `<div class="small" style="color:var(--berry-deep)">Advance owed ${inr(l.advance_balance)}</div>` : ''}</td>
         <td>${edit ? num(l, 'days_worked', .5) : `${l.days_worked}/${l.days_in_month}`}</td><td>${edit ? num(l, 'paid_leave', .5) : l.paid_leave}</td>
         <td>${edit ? num(l, 'incentive') : inr(l.incentive)}</td><td>${edit ? num(l, 'advance_recovery') : inr(l.advance_recovery)}</td><td>${edit ? num(l, 'other_deduction') : inr(l.other_deduction)}</td>
@@ -3165,6 +3244,10 @@ async function payRunDetail(id) {
         <td style="white-space:nowrap">${r.status === 'draft' ? '' : l.status === 'paid' ? `<span class="pill ok">Paid</span> ` : '<span class="pill low">To pay</span> '}${r.status !== 'draft' ? `<button class="btn ghost sm" onclick="payslip('${esc(l.id)}')">Payslip</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div>
     ${payable ? '<div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" onclick="payModal(true)">Pay the ticked people</button></div>' : ''}</div>`;
+}
+async function refreshPayAtt() {
+  const { data, error } = await payRpc('payroll_refresh_attendance', { p_run_id: state.cache.run.id });
+  if (error) return toast(error.message, 'err'); toast(`Updated ${data} people from attendance`, 'ok'); RENDER.payroll();
 }
 async function saveLine(id, input) {
   const tr = $('pl-' + id), v = f => tr.querySelector(`[data-f="${f}"]`).value;
@@ -3438,6 +3521,478 @@ async function runRecurring() {
 }
 
 /* =========================================================
+   SHARED: photos and location
+   ========================================================= */
+function imageToDataURL(file, max = 360, q = 0.72) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const r = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      res(c.toDataURL('image/jpeg', q));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Could not read that photo. Try again.')); };
+    img.src = url;
+  });
+}
+function dataURLtoBlob(d) {
+  const [head, b64] = d.split(','), bin = atob(b64), arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: head.match(/data:(.*?);/)[1] });
+}
+function getPosition() {
+  return new Promise(res => {
+    if (!navigator.geolocation) return res(null);
+    navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy) }),
+      () => res(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 20000 });
+  });
+}
+function distM(lat1, lng1, lat2, lng2) {
+  const R = 6371000, rad = x => x * Math.PI / 180, dLat = rad(lat2 - lat1), dLng = rad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+const fmtDist = m => m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+const tIST = iso => iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '—';
+const hm = m => m == null ? '—' : `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, '0')}m`;
+const t5 = t => t ? new Date('2000-01-01T' + String(t).slice(0, 5) + ':00').toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
+const meRpc = (fn, args) => db.rpc(fn, { p_staff_id: String(state.me.id), p_pin: state.pin, ...args });
+
+/* =========================================================
+   ATTENDANCE: clock in and out (everyone)
+   ========================================================= */
+state.att = { tab: 'me', month: todayIST().slice(0, 7), day: todayIST(), week: null, rmonth: todayIST().slice(0, 7) };
+state.myAtt = null;
+const FLAG_TXT = { late: 'Late', left_early: 'Left early', no_clock_out: 'Forgot to clock out', weak_gps: 'Weak GPS', outlet_not_pinned: 'Outlet not pinned',
+  no_location: 'No location', different_outlet: 'Not at their planned outlet', out_far_away: 'Clocked out away from outlet', very_long: 'Over 16 hours', manual: 'Added by manager', edited: 'Edited by manager' };
+const flagPills = f => (f || []).map(x => `<span class="pill ${['late', 'no_clock_out', 'left_early', 'out_far_away', 'different_outlet'].includes(x) ? 'low' : ''}">${esc(FLAG_TXT[x] || x)}</span>`).join(' ');
+
+async function loadMyAtt() {
+  if (!state.me || state.demo) { renderClockBtn(); return; }
+  const { data, error } = await meRpc('my_attendance', { p_month: state.att.month });
+  state.myAtt = error ? null : data; renderClockBtn();
+  return data;
+}
+function renderClockBtn() {
+  const b = $('clock-btn'); if (!b) return;
+  if (!state.me || state.demo || !state.myAtt) { b.style.display = 'none'; return; }
+  b.style.display = '';
+  const o = state.myAtt.open;
+  b.className = o ? 'btn ghost sm' : 'btn sm';
+  b.innerHTML = o ? `🟢 In since ${tIST(o.clock_in)} · Clock out` : '🕐 Clock in';
+}
+function clockFlow() { state.myAtt?.open ? clockOutModal() : clockInModal(); }
+function clockInModal() {
+  const places = state.stores.filter(s => s.is_active !== false && inScope(s.id) && (!isEvent(s) || ['live', 'upcoming'].includes(eventState(s)[0])));
+  if (!places.length) return toast('You are not set up at any outlet yet. Ask your manager.', 'err');
+  const sh = state.myAtt?.today_shift;
+  const def = sh?.store_id || (!isAll() && places.some(s => sameId(s.id, state.storeId)) ? state.storeId : state.me.store_id) || places[0].id;
+  state.clk = { selfie: null, pos: null };
+  openModal(`<h2>Clock in</h2>
+    <p class="sub">${sh ? `Your shift today: ${esc(sh.store)}, ${t5(sh.start)} to ${t5(sh.end)}.` : 'No shift planned for you today.'}</p>
+    <div class="field"><label for="clk-store">Where are you working?</label><select class="input" id="clk-store" onchange="clkLocText()">${places.map(s => `<option value="${esc(s.id)}" ${sameId(s.id, def) ? 'selected' : ''}>${storeEmoji(s)} ${esc(s.name)}</option>`).join('')}</select></div>
+    <label for="clk-file" class="selfie-box" id="clk-prev"><span style="font-size:34px">📸</span><b>Take a selfie</b><span class="small muted">Only managers can see it</span></label>
+    <input type="file" id="clk-file" accept="image/*" capture="user" style="display:none" onchange="clkSelfie(this)">
+    <div id="clk-loc" class="small" style="margin:12px 0">📍 Finding your location…</div>
+    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn berry" id="clk-go" onclick="doClockIn()">Clock in</button></div>`);
+  clkLocate();
+}
+async function clkLocate() { const el = $('clk-loc'); if (el) el.textContent = '📍 Finding your location…'; state.clk.pos = await getPosition(); clkLocText(); }
+function clkLocText() {
+  const el = $('clk-loc'); if (!el || !state.clk) return;
+  const s = storeById($('clk-store').value), p = state.clk.pos;
+  if (!p) { el.innerHTML = s?.lat != null ? `<span style="color:var(--red)">Location is off. Allow location for this site in your browser, then <button class="link-btn" onclick="clkLocate()">try again</button>.</span>` : '<span class="muted">Location not available. This outlet has no pin yet, so you can still clock in.</span>'; return; }
+  if (s?.lat == null) { el.innerHTML = `<span class="muted">📍 Location found (±${p.acc} m). This outlet has no pin yet.</span>`; return; }
+  const d = distM(p.lat, p.lng, Number(s.lat), Number(s.lng)), ok = d - Math.min(p.acc, 150) <= (s.geofence_m || 100);
+  el.innerHTML = ok ? `<span style="color:var(--leaf);font-weight:700">✓ You are at ${esc(s.name)} (${fmtDist(d)} away)</span>`
+    : `<span style="color:var(--red);font-weight:700">You seem to be ${fmtDist(d)} from ${esc(s.name)}.</span> <button class="link-btn" onclick="clkLocate()">Check again</button>`;
+}
+async function clkSelfie(input) {
+  const f = input.files[0]; if (!f) return;
+  try { state.clk.selfie = await imageToDataURL(f, 360, 0.72); $('clk-prev').innerHTML = `<img src="${state.clk.selfie}" alt="Your selfie"><span class="small muted">Tap to retake</span>`; }
+  catch (e) { toast(e.message, 'err'); }
+}
+async function doClockIn() {
+  if (!state.clk.selfie) return toast('Take a selfie first', 'err');
+  const btn = $('clk-go'); btn.disabled = true; btn.textContent = 'Clocking in…';
+  const p = state.clk.pos;
+  const { data, error } = await meRpc('clock_in', { p_store_id: $('clk-store').value, p_lat: p?.lat ?? null, p_lng: p?.lng ?? null, p_accuracy: p?.acc ?? null, p_selfie: state.clk.selfie });
+  if (error) { btn.disabled = false; btn.textContent = 'Clock in'; return toast(error.message, 'err'); }
+  closeModal(); toast(data.late_minutes ? `Clocked in at ${data.store}, ${data.late_minutes} min late` : `Clocked in at ${data.store}. Have a good shift!`, 'ok');
+  await loadMyAtt(); if (state.view === 'attendance') RENDER.attendance();
+}
+function clockOutModal() {
+  const o = state.myAtt.open, mins = Math.round((Date.now() - new Date(o.clock_in)) / 60000);
+  state.clk = { selfie: null, pos: null };
+  openModal(`<h2>Clock out</h2><p class="sub">In at ${esc(o.store)} since ${tIST(o.clock_in)}, ${hm(mins)} so far.</p>
+    <label for="clk-file" class="selfie-box" id="clk-prev"><span style="font-size:28px">📸</span><b>Selfie (optional)</b></label>
+    <input type="file" id="clk-file" accept="image/*" capture="user" style="display:none" onchange="clkSelfie(this)">
+    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn berry" id="clk-go" onclick="doClockOut()">Clock out</button></div>`);
+  getPosition().then(p => { if (state.clk) state.clk.pos = p; });
+}
+async function doClockOut() {
+  const btn = $('clk-go'); btn.disabled = true; btn.textContent = 'Clocking out…';
+  const p = state.clk.pos;
+  const { data, error } = await meRpc('clock_out', { p_lat: p?.lat ?? null, p_lng: p?.lng ?? null, p_accuracy: p?.acc ?? null, p_selfie: state.clk.selfie });
+  if (error) { btn.disabled = false; btn.textContent = 'Clock out'; return toast(error.message, 'err'); }
+  closeModal(); toast(`Clocked out. You worked ${hm(data.minutes)} today.`, 'ok');
+  await loadMyAtt(); if (state.view === 'attendance') RENDER.attendance();
+}
+
+/* =========================================================
+   ATTENDANCE: screens
+   ========================================================= */
+const mondayOf = d => { const t = new Date(d + 'T12:00:00+05:30'), dow = (t.getUTCDay() + 6) % 7; return addDays(d, -dow); };
+RENDER.attendance = async function () {
+  const el = $('v-attendance');
+  if (state.demo) { el.innerHTML = `<div class="panel">${emptyState('Not in sample data yet', 'Attendance works with your live data. Sign in normally to use it.')}</div>`; return; }
+  const mgr = can('attendance');
+  const tabs = [['me', 'My attendance'], ...(mgr ? [['today', 'Team today'], ['shifts', 'Shifts'], ['leave', 'Leave requests'], ['report', 'Monthly report']] : [])];
+  if (!tabs.some(t => t[0] === state.att.tab)) state.att.tab = 'me';
+  el.innerHTML = `<div class="period"><div class="seg" style="flex:0 1 auto">${tabs.map(([k, l]) => `<button class="${state.att.tab === k ? 'on' : ''}" onclick="state.att.tab='${k}';RENDER.attendance()">${l}</button>`).join('')}</div>
+    <span class="spacer"></span>${mgr && state.att.tab !== 'me' ? `<span class="pill">${esc(scopeLabel())}</span>` : ''}</div><div id="att-body">${LOADING}</div>`;
+  ({ me: attMe, today: attToday, shifts: attShifts, leave: attLeave, report: attReport })[state.att.tab]();
+};
+const attStale = t => state.view !== 'attendance' || state.att.tab !== t;
+const attStores = () => isAll() ? null : storeFilterIds();
+
+async function attMe() {
+  const d = await loadMyAtt(); if (attStale('me')) return;
+  if (!d) { $('att-body').innerHTML = `<div class="panel">${emptyState("Can't load attendance", 'Check the internet and try again. If it keeps happening, the database may need updating.')}</div>`; return; }
+  const R = d.records || [], days = new Set(R.map(r => r.work_date)).size, mins = sum(R, r => r.minutes), late = R.filter(r => r.late_minutes > 10).length;
+  const LS = { submitted: ['Waiting', 'low'], approved: ['Approved', 'ok'], rejected: ['Rejected', 'out'], cancelled: ['Cancelled', ''] };
+  $('att-body').innerHTML = `
+    <div class="grid g4" style="margin-bottom:16px">
+      ${kpi('Right now', d.open ? '🟢 Clocked in' : 'Not clocked in', d.open ? `<span class="delta flat">At ${esc(d.open.store)} since ${tIST(d.open.clock_in)}</span>` : `<span class="delta flat">${d.today_shift ? `Shift today ${t5(d.today_shift.start)} at ${esc(d.today_shift.store)}` : 'No shift today'}</span>`, 'var(--leaf)')}
+      ${kpi('Days worked', days, `<span class="delta flat">${new Date(state.att.month + '-15').toLocaleDateString('en-IN', { month: 'long' })}</span>`, 'var(--berry)')}
+      ${kpi('Hours', hm(mins), '<span class="delta flat">Clocked this month</span>', 'var(--navy)')}
+      ${kpi('Late', late, '<span class="delta flat">More than 10 minutes after the shift start</span>', 'var(--mango)')}</div>
+    <div class="row" style="margin-bottom:14px"><button class="btn berry" onclick="clockFlow()">${d.open ? 'Clock out' : 'Clock in'}</button><button class="btn ghost" onclick="leaveModal()">Request leave</button>
+      <span class="spacer"></span><input class="input" type="month" style="max-width:170px" value="${state.att.month}" max="${todayIST().slice(0, 7)}" onchange="state.att.month=this.value;attMe()"></div>
+    <div class="grid g3" style="align-items:start">
+      <div class="panel span2"><h3>My days</h3>${R.length ? `<div class="table-wrap"><table><thead><tr><th>Day</th><th>Where</th><th>In</th><th>Out</th><th>Hours</th><th></th></tr></thead><tbody>
+        ${R.map(r => `<tr><td><b>${prettyDate(r.work_date)}</b></td><td class="small">${esc(r.store || '')}</td><td>${tIST(r.clock_in)}</td><td>${r.clock_out ? tIST(r.clock_out) : '<span class="muted">—</span>'}</td><td>${hm(r.minutes)}</td><td>${flagPills(r.flags)}</td></tr>`).join('')}
+      </tbody></table></div>` : emptyState('Nothing this month yet', 'Clock in at the start of your shift.')}</div>
+      <div><div class="panel" style="margin-bottom:16px"><h3>Coming shifts</h3>${(d.shifts || []).length ? d.shifts.map(s => `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><b>${prettyDate(s.date)}</b><span class="small">${esc(s.store)}</span><span class="spacer"></span><span class="small">${t5(s.start)}–${t5(s.end)}</span></div>`).join('') : '<p class="small muted">No shifts planned for the next two weeks.</p>'}</div>
+        <div class="panel"><h3>My leave</h3>${(d.leave || []).length ? d.leave.map(l => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row"><b>${prettyDate(l.from_date)}${l.to_date !== l.from_date ? ' – ' + prettyDate(l.to_date) : ''}</b><span class="spacer"></span><span class="pill ${LS[l.status][1]}">${LS[l.status][0]}</span></div>
+          <div class="small muted">${{ paid: 'Paid leave', sick: 'Sick leave', unpaid: 'Unpaid leave' }[l.kind]}${l.reason ? ', ' + esc(l.reason) : ''}${l.decision_note ? `. Note: ${esc(l.decision_note)}` : ''}</div>
+          ${l.status === 'submitted' || (l.status === 'approved' && l.from_date > todayIST()) ? `<button class="link-btn" onclick="cancelLeave('${esc(l.id)}')">Cancel</button>` : ''}</div>`).join('') : '<p class="small muted">No leave requests.</p>'}</div></div></div>`;
+}
+function leaveModal() {
+  openModal(`<h2>Request leave</h2><p class="sub">Your manager approves it. Approved paid or sick leave doesn't count as absent in payroll.</p>
+    <div class="grid g2" style="gap:10px"><div class="field"><label for="lv-from">From</label><input class="input" type="date" id="lv-from" value="${addDays(todayIST(), 1)}"></div>
+      <div class="field"><label for="lv-to">To (including)</label><input class="input" type="date" id="lv-to" value="${addDays(todayIST(), 1)}"></div></div>
+    <div class="field"><label>Type</label><div class="seg" id="lv-kind">${[['paid', 'Paid leave'], ['sick', 'Sick'], ['unpaid', 'Unpaid']].map(([k, l], i) => `<button class="${i ? '' : 'on'}" data-k="${k}" onclick="[...this.parentNode.children].forEach(b=>b.classList.toggle('on',b===this))">${l}</button>`).join('')}</div></div>
+    <div class="field"><label for="lv-why">Reason</label><input class="input" id="lv-why" placeholder="Family function"></div>
+    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn berry" id="lv-go" onclick="saveLeave()">Send request</button></div>`);
+}
+async function saveLeave() {
+  $('lv-go').disabled = true;
+  const { error } = await meRpc('request_leave', { p: { from: $('lv-from').value, to: $('lv-to').value, kind: document.querySelector('#lv-kind .on').dataset.k, reason: $('lv-why').value.trim() } });
+  if (error) { $('lv-go').disabled = false; return toast(error.message, 'err'); }
+  closeModal(); toast('Leave request sent to your manager', 'ok'); RENDER.attendance();
+}
+async function cancelLeave(id) {
+  if (!(await confirmBox('Cancel this leave?', 'Your manager will see it as cancelled.', 'Cancel leave', true))) return;
+  const { error } = await meRpc('cancel_leave', { p_leave_id: id });
+  if (error) return toast(error.message, 'err'); toast('Leave cancelled', 'ok'); RENDER.attendance();
+}
+
+/* ---------- manager: team today ---------- */
+const ATT_ST = { in: ['In now', 'ok'], done: ['Done', ''], absent: ['Absent', 'out'], due: ['Shift not started', 'low'], leave: ['On leave', 'navy'], off: ['Not working', ''] };
+async function attToday() {
+  const day = state.att.day;
+  const { data, error } = await meRpc('attendance_board', { p_date: day, p_store_ids: attStores() });
+  if (attStale('today')) return;
+  if (error) { $('att-body').innerHTML = `<div class="panel">${emptyState("Can't load the team", error.message)}</div>`; return; }
+  state.cache.board = data || [];
+  const B = state.cache.board, cnt = k => B.filter(p => p.status === k).length, late = B.filter(p => (p.records || []).some(r => r.late_minutes > 10)).length;
+  const working = B.filter(p => p.status !== 'off'), off = B.filter(p => p.status === 'off');
+  $('att-body').innerHTML = `
+    <div class="row" style="margin-bottom:14px"><button class="btn ghost sm" onclick="state.att.day=addDays(state.att.day,-1);attToday()">←</button>
+      <input class="input" type="date" style="max-width:170px" value="${day}" max="${todayIST()}" onchange="state.att.day=this.value;attToday()">
+      <button class="btn ghost sm" ${day >= todayIST() ? 'disabled' : ''} onclick="state.att.day=addDays(state.att.day,1);attToday()">→</button>
+      <span class="spacer"></span><button class="btn ghost sm" onclick="fixModal()">+ Add a missed record</button></div>
+    <div class="grid g4" style="margin-bottom:16px">${kpi('In now', cnt('in'), '', 'var(--leaf)')}${kpi('Late', late, '<span class="delta flat">More than 10 min after shift start</span>', 'var(--mango)')}
+      ${kpi('Absent', cnt('absent'), '<span class="delta flat">Shift started 30+ min ago, no clock-in</span>', 'var(--red)')}${kpi('On leave', cnt('leave'), '', 'var(--navy)')}</div>
+    <div class="panel">${working.length ? `<div class="table-wrap"><table><thead><tr><th>Person</th><th>Status</th><th>Planned</th><th>In</th><th>Out</th><th>Hours</th><th>Notes</th><th></th></tr></thead><tbody>
+      ${working.map(p => { const recs = p.records || []; const r0 = recs[0], rl = recs[recs.length - 1];
+        return `<tr><td><b>${esc(p.name)}</b></td><td><span class="pill ${ATT_ST[p.status][1]}">${ATT_ST[p.status][0]}</span></td>
+          <td class="small">${p.start_time ? `${esc(storeById(p.shift_store_id)?.name || '')}<br>${t5(p.start_time)}–${t5(p.end_time)}` : '<span class="muted">No shift</span>'}</td>
+          <td>${r0 ? `${tIST(r0.clock_in)}${r0.has_in_selfie ? ` <button class="link-btn" onclick="showSelfie('${esc(r0.id)}','in','${esc(p.name)}')">📷</button>` : ''}<div class="small muted">${esc(storeById(r0.store_id)?.name || '')}${r0.distance_m != null ? `, ${fmtDist(r0.distance_m)}` : ''}</div>` : '—'}</td>
+          <td>${rl?.clock_out ? `${tIST(rl.clock_out)}${rl.has_out_selfie ? ` <button class="link-btn" onclick="showSelfie('${esc(rl.id)}','out','${esc(p.name)}')">📷</button>` : ''}` : '—'}</td>
+          <td>${recs.length ? hm(sum(recs, r => r.minutes)) : '—'}</td>
+          <td>${flagPills([...new Set(recs.flatMap(r => r.flags || []))])}${p.leave ? `<span class="pill navy">${{ paid: 'Paid leave', sick: 'Sick leave', unpaid: 'Unpaid leave' }[p.leave.kind]}</span>` : ''}${recs.some(r => r.edited_by) ? `<div class="small muted">Edited by ${esc(recs.find(r => r.edited_by).edited_by)}</div>` : ''}</td>
+          <td>${p.id !== state.me.id || isAdmin() ? (rl ? `<button class="btn ghost sm" onclick="fixModal('${esc(rl.id)}')">Fix</button>` : `<button class="btn ghost sm" onclick="fixModal(null,'${esc(p.id)}')">Add</button>`) : ''}</td></tr>`; }).join('')}
+    </tbody></table></div>` : emptyState('Nobody planned or clocked in', 'Plan shifts in the Shifts tab, or wait for people to clock in.')}
+    ${off.length ? `<p class="small muted" style="margin-top:10px">Not working: ${esc(off.map(p => p.name).join(', '))}</p>` : ''}</div>`;
+}
+async function showSelfie(id, which, name) {
+  const { data, error } = await meRpc('attendance_selfie', { p_attendance_id: id, p_which: which });
+  if (error || !data) return toast(error?.message || 'No photo', 'err');
+  openModal(`<h2>${esc(name)}</h2><p class="sub">Clock-${which} selfie</p><img src="${data}" alt="Selfie" style="width:100%;max-width:360px;border-radius:14px;display:block;margin:0 auto">
+    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Close</button></div>`);
+}
+function fixModal(recId, staffId) {
+  const B = state.cache.board || [], rec = recId && B.flatMap(p => (p.records || []).map(r => ({ ...r, who: p.name }))).find(r => r.id === recId);
+  const people = B.filter(p => p.id !== state.me.id || isAdmin());
+  const places = scopeStores().filter(s => s.is_active !== false);
+  openModal(`<h2>${rec ? 'Fix ' + esc(rec.who) + "'s record" : 'Add a missed record'}</h2><p class="sub">For a forgotten clock-in or clock-out. Your name and the reason are saved with the record.</p>
+    ${rec ? '' : `<div class="grid g2" style="gap:10px"><div class="field"><label for="fx-who">Person</label><select class="input" id="fx-who">${people.map(p => `<option value="${esc(p.id)}" ${p.id === staffId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="fx-store">Where</label><select class="input" id="fx-store">${places.map(s => `<option value="${esc(s.id)}" ${!isAll() && sameId(s.id, state.storeId) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div></div>
+      <div class="field"><label for="fx-date">Day</label><input class="input" type="date" id="fx-date" value="${state.att.day}" max="${todayIST()}"></div>`}
+    <div class="grid g2" style="gap:10px"><div class="field"><label for="fx-in">Clock in</label><input class="input" type="time" id="fx-in" value="${rec ? new Date(rec.clock_in).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '09:00'}"></div>
+      <div class="field"><label for="fx-out">Clock out</label><input class="input" type="time" id="fx-out" value="${rec?.clock_out ? new Date(rec.clock_out).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : ''}"></div></div>
+    <div class="field"><label for="fx-why">Reason</label><input class="input" id="fx-why" placeholder="Phone battery died, confirmed with store manager"></div>
+    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn berry" id="fx-go" onclick="saveFix(${rec ? `'${esc(rec.id)}'` : 'null'})">Save</button></div>`);
+}
+async function saveFix(id) {
+  const p = id ? { id, in: $('fx-in').value, out: $('fx-out').value, reason: $('fx-why').value.trim() }
+    : { staff_id: $('fx-who').value, store_id: $('fx-store').value, date: $('fx-date').value, in: $('fx-in').value, out: $('fx-out').value, reason: $('fx-why').value.trim() };
+  $('fx-go').disabled = true;
+  const { error } = await meRpc('fix_attendance', { p });
+  if (error) { $('fx-go').disabled = false; return toast(error.message, 'err'); }
+  closeModal(); toast('Record saved', 'ok'); if (state.att.tab === 'today') attToday(); else RENDER.attendance();
+}
+
+/* ---------- manager: shifts (week grid) ---------- */
+async function attShifts() {
+  const wk = state.att.week || (state.att.week = mondayOf(todayIST())), days = [...Array(7)].map((_, i) => addDays(wk, i));
+  const { data, error } = await meRpc('list_shifts', { p_from: wk, p_to: days[6], p_store_ids: attStores() });
+  if (attStale('shifts')) return;
+  if (error) { $('att-body').innerHTML = `<div class="panel">${emptyState("Can't load shifts", error.message)}</div>`; return; }
+  state.cache.shifts = data; const S = data.shifts || [], P = data.people || [];
+  const cell = (pid, d) => S.find(s => s.staff_id === pid && s.date === d);
+  $('att-body').innerHTML = `
+    <div class="row" style="margin-bottom:14px"><button class="btn ghost sm" onclick="state.att.week=addDays(state.att.week,-7);attShifts()">← Last week</button>
+      <b>Week of ${prettyDate(wk)}</b><button class="btn ghost sm" onclick="state.att.week=addDays(state.att.week,7);attShifts()">Next week →</button>
+      <span class="spacer"></span><button class="btn ghost sm" onclick="copyLastWeek()">Copy last week's shifts</button></div>
+    <div class="panel">${P.length ? `<div class="table-wrap"><table class="shift-grid"><thead><tr><th>Person</th>${days.map(d => `<th style="text-align:center">${new Date(d + 'T12:00:00+05:30').toLocaleDateString('en-IN', { weekday: 'short' })}<br><span class="small muted">${prettyDate(d)}</span></th>`).join('')}</tr></thead><tbody>
+      ${P.map(p => `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc(storeById(p.store_id)?.name || '')}</div></td>${days.map(d => { const s = cell(p.id, d);
+        return `<td style="text-align:center"><button class="shift-cell ${s ? 'on' : ''}" onclick="shiftModal('${esc(p.id)}','${d}')">${s ? `<b>${t5(s.start)}–${t5(s.end)}</b><span>${esc(storeById(s.store_id)?.name || '')}</span>` : '+'}</button></td>`; }).join('')}</tr>`).join('')}
+    </tbody></table></div><p class="small muted" style="margin-top:10px">Tap a box to plan or change a shift. Managers get a Slack alert if someone hasn't clocked in 20 minutes after their shift starts.</p>`
+    : emptyState('Nobody to plan for', 'Add people to an outlet in Users & access first.')}</div>`;
+}
+function shiftModal(pid, d) {
+  const P = state.cache.shifts.people.find(x => x.id === pid), s = state.cache.shifts.shifts.find(x => x.staff_id === pid && x.date === d);
+  const places = scopeStores().filter(x => x.is_active !== false && (!isEvent(x) || eventState(x)[0] !== 'ended'));
+  openModal(`<h2>${esc(P.name)}, ${prettyDate(d)}</h2><p class="sub">Plan where and when they work.</p>
+    <div class="field"><label for="sh-store">Where</label><select class="input" id="sh-store">${places.map(x => `<option value="${esc(x.id)}" ${sameId(x.id, s?.store_id || P.store_id || state.storeId) ? 'selected' : ''}>${storeEmoji(x)} ${esc(x.name)}</option>`).join('')}</select></div>
+    <div class="grid g2" style="gap:10px"><div class="field"><label for="sh-start">Starts</label><input class="input" type="time" id="sh-start" value="${(s?.start || '09:00').slice(0, 5)}"></div>
+      <div class="field"><label for="sh-end">Ends</label><input class="input" type="time" id="sh-end" value="${(s?.end || '17:00').slice(0, 5)}"></div></div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:6px"><input type="checkbox" id="sh-rest" style="width:18px;height:18px;accent-color:var(--berry)"> Same shift for the rest of this week</label>
+    <div class="modal-actions">${s ? `<button class="btn danger" onclick="saveShift('${esc(pid)}','${d}',true)">Day off</button>` : ''}<button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn berry" onclick="saveShift('${esc(pid)}','${d}')">Save shift</button></div>`);
+}
+async function saveShift(pid, d, off) {
+  const days = off || !$('sh-rest').checked ? [d] : [...Array(7)].map((_, i) => addDays(state.att.week, i)).filter(x => x >= d);
+  const rows = days.map(x => off ? { staff_id: pid, date: x } : { staff_id: pid, date: x, store_id: $('sh-store').value, start: $('sh-start').value, end: $('sh-end').value });
+  const { error } = await meRpc('save_shifts', { p_rows: rows });
+  if (error) return toast(error.message, 'err'); closeModal(); toast(off ? 'Marked as a day off' : `Saved ${rows.length} shift${rows.length === 1 ? '' : 's'}`, 'ok'); attShifts();
+}
+async function copyLastWeek() {
+  const wk = state.att.week, prev = addDays(wk, -7);
+  const { data, error } = await meRpc('list_shifts', { p_from: prev, p_to: addDays(prev, 6), p_store_ids: attStores() });
+  if (error) return toast(error.message, 'err');
+  const rows = (data.shifts || []).map(s => ({ staff_id: s.staff_id, store_id: s.store_id, date: addDays(s.date, 7), start: String(s.start).slice(0, 5), end: String(s.end).slice(0, 5) }));
+  if (!rows.length) return toast('No shifts last week to copy', 'err');
+  if (!(await confirmBox(`Copy ${rows.length} shifts?`, "Last week's shifts are copied to this week. Shifts already planned this week for the same people and days are replaced.", 'Copy shifts'))) return;
+  const r = await meRpc('save_shifts', { p_rows: rows });
+  if (r.error) return toast(r.error.message, 'err'); toast(`Copied ${rows.length} shifts`, 'ok'); attShifts();
+}
+
+/* ---------- manager: leave ---------- */
+async function attLeave() {
+  const [p, h] = await Promise.all([meRpc('list_leave', { p_status: 'submitted' }), meRpc('list_leave', { p_status: null })]);
+  if (attStale('leave')) return;
+  if (p.error) { $('att-body').innerHTML = `<div class="panel">${emptyState("Can't load leave", p.error.message)}</div>`; return; }
+  const kind = k => ({ paid: 'Paid leave', sick: 'Sick leave', unpaid: 'Unpaid leave' }[k]);
+  const past = (h.data || []).filter(l => l.status !== 'submitted').sort((a, b) => b.from_date.localeCompare(a.from_date)).slice(0, 30);
+  $('att-body').innerHTML = `<div class="grid g2" style="align-items:start">
+    <div class="panel"><h3>Waiting for you (${(p.data || []).length})</h3>${(p.data || []).length ? p.data.map(l => `<div class="fb-card" style="padding:12px;margin-bottom:10px">
+      <div class="row"><b>${esc(l.name)}</b><span class="spacer"></span><span class="pill">${l.days} day${l.days === 1 ? '' : 's'}</span></div>
+      <div>${prettyDate(l.from_date)}${l.to_date !== l.from_date ? ' to ' + prettyDate(l.to_date) : ''}, ${kind(l.kind)}</div>${l.reason ? `<div class="small muted">${esc(l.reason)}</div>` : ''}
+      ${l.staff_id === state.me.id && !isAdmin() ? '<div class="small muted">Your own request. Someone else approves it.</div>' : `<div class="row" style="margin-top:8px"><button class="btn sm" onclick="decideLeave('${esc(l.id)}','rejected')">Reject</button><button class="btn berry sm" onclick="decideLeave('${esc(l.id)}','approved')">Approve</button></div>`}</div>`).join('') : emptyState('Nothing waiting', '')}</div>
+    <div class="panel"><h3>Recent decisions</h3>${past.length ? `<div class="table-wrap"><table><tbody>${past.map(l => `<tr><td><b>${esc(l.name)}</b><div class="small muted">${kind(l.kind)}</div></td><td>${prettyDate(l.from_date)}${l.to_date !== l.from_date ? ' – ' + prettyDate(l.to_date) : ''}</td>
+      <td><span class="pill ${l.status === 'approved' ? 'ok' : l.status === 'rejected' ? 'out' : ''}">${l.status}</span><div class="small muted">${esc(l.decided_by || '')}</div></td></tr>`).join('')}</tbody></table></div>` : emptyState('No decisions yet', '')}</div></div>`;
+}
+async function decideLeave(id, decision) {
+  let note = null;
+  if (decision === 'rejected') { note = await promptBox('Reject this leave?', 'They will see your note.', 'Why', 'Reject'); if (!note) return; }
+  const { error } = await meRpc('decide_leave', { p_leave_id: id, p_decision: decision, p_note: note });
+  if (error) return toast(error.message, 'err'); toast(decision === 'approved' ? 'Leave approved' : 'Leave rejected', 'ok'); attLeave();
+}
+
+/* ---------- manager: monthly report ---------- */
+async function attReport() {
+  const m = state.att.rmonth, from = m + '-01', to = addDays(addDays(from, 32).slice(0, 8) + '01', -1);
+  const { data, error } = await meRpc('attendance_report', { p_from: from, p_to: to, p_store_ids: attStores() });
+  if (attStale('report')) return;
+  if (error) { $('att-body').innerHTML = `<div class="panel">${emptyState("Can't load the report", error.message)}</div>`; return; }
+  state.cache.attRep = data || []; const D = state.cache.attRep;
+  $('att-body').innerHTML = `<div class="row" style="margin-bottom:14px"><input class="input" type="month" style="max-width:170px" value="${m}" max="${todayIST().slice(0, 7)}" onchange="state.att.rmonth=this.value;attReport()">
+      <span class="spacer"></span><button class="btn ghost sm" onclick="exportXLSX(state.cache.attRep.map(r=>({Name:r.name,'Days present':r.days_present,'Late days':r.late_days,Hours:Math.round(r.minutes/6)/10,'Planned shifts':r.shifts_planned,'Absent days':r.absent_days,'Leave days':r.leave_days,'Missed clock-outs':r.missed_clock_outs})),'attendance-${m}')">Download</button></div>
+    <div class="panel">${D.length ? `<div class="table-wrap"><table><thead><tr><th>Person</th><th style="text-align:right">Days present</th><th style="text-align:right">Hours</th><th style="text-align:right">Late</th><th style="text-align:right">Planned shifts</th><th style="text-align:right">Absent</th><th style="text-align:right">Leave</th><th style="text-align:right">Missed clock-outs</th></tr></thead><tbody>
+      ${D.map(r => `<tr><td><b>${esc(r.name)}</b><div class="small muted">${esc(storeById(r.store_id)?.name || '')}</div></td><td style="text-align:right">${r.days_present}</td><td style="text-align:right">${hm(r.minutes)}</td>
+        <td style="text-align:right">${r.late_days ? `<span class="pill low">${r.late_days}</span>` : 0}</td><td style="text-align:right">${r.shifts_planned}</td>
+        <td style="text-align:right">${r.absent_days ? `<span class="pill out">${r.absent_days}</span>` : 0}</td><td style="text-align:right">${r.leave_days}</td><td style="text-align:right">${r.missed_clock_outs}</td></tr>`).join('')}
+    </tbody></table></div><p class="small muted" style="margin-top:10px">Payroll uses this: daily-wage pay counts days present; monthly salary drops days absent from planned shifts (approved paid or sick leave isn't absent).</p>` : emptyState('No attendance this month', '')}</div>`;
+}
+
+/* =========================================================
+   GUEST ORDERS: the counter queue
+   ========================================================= */
+state.queue = { list: [], newIds: new Set(), timer: null };
+const GQ = { new: ['New, to pay', 'low'], paid: ['Being made', 'navy'], ready: ['Ready', 'ok'], collected: ['Collected', ''], cancelled: ['Cancelled', 'out'], expired: ['Expired', ''] };
+const guestURL = id => new URL('guest.html', location.href).href.split('?')[0] + '?s=' + id;
+async function pollQueue(force) {
+  const cs = currentStore();
+  if (!state.me || state.demo || !can('pos') || isAll() || !cs?.guest_ordering) { setQueueBadge(0); return; }
+  const { data, error } = await meRpc('order_queue', { p_store_id: String(state.storeId) });
+  if (error) return;
+  state.queue.list = data || [];
+  const fresh = state.queue.list.filter(g => g.status === 'new');
+  if (fresh.some(g => !state.queue.newIds.has(g.id)) && !force) beep();
+  state.queue.newIds = new Set(fresh.map(g => g.id));
+  setQueueBadge(fresh.length);
+  if (state.view === 'queue') drawQueue();
+}
+function setQueueBadge(n) { const b = $('queue-badge'); if (b) { b.textContent = n; b.classList.toggle('hidden', !n); } }
+function beep() {
+  try { const ctx = new (window.AudioContext || window.webkitAudioContext)(), o = ctx.createOscillator(), g = ctx.createGain();
+    o.connect(g); g.connect(ctx.destination); o.frequency.value = 880; g.gain.setValueAtTime(0.15, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+    o.start(); o.stop(ctx.currentTime + 0.4); } catch (e) { /* sound is optional */ }
+}
+setInterval(() => pollQueue(), 15000);
+RENDER.queue = async function () {
+  const el = $('v-queue'), cs = currentStore();
+  if (state.demo) { el.innerHTML = `<div class="panel">${emptyState('Not in sample data yet', 'Guest ordering works with your live data.')}</div>`; return; }
+  if (!cs?.guest_ordering) {
+    el.innerHTML = `<div class="panel" style="max-width:640px"><h3>Guests can order from their phones</h3>
+      <p class="sub">Put a QR code on the counter. Guests scan it, pick drinks and enter their name and number. Orders appear here with a number; they pay at the counter, you make the drink, and their phone shows when it's ready.</p>
+      ${can('outlets') ? `<button class="btn berry" onclick="toggleGuestOrdering('${esc(cs?.id)}', true)">Turn on for ${esc(cs?.name || 'this outlet')}</button>` : '<p class="small muted">Ask an admin to turn it on in Outlets & events.</p>'}</div>`;
+    return;
+  }
+  el.innerHTML = `<div class="period"><span class="muted">Orders from guests' phones at ${esc(cs.name)}. Checks every 15 seconds and beeps for new ones.</span><span class="spacer"></span>
+    <button class="btn ghost sm" onclick="guestQR('${esc(cs.id)}')">📱 Show QR code</button><button class="btn ghost sm" onclick="pollQueue(true)">Refresh</button></div><div id="queue-body">${LOADING}</div>`;
+  await pollQueue(true);
+};
+function drawQueue() {
+  const L = state.queue.list, col = (st, title, note) => { const g = L.filter(x => st.includes(x.status));
+    return `<div class="panel"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">${title}</h3><span class="pill">${g.length}</span></div><p class="small muted" style="margin-top:0">${note}</p>${g.map(queueCard).join('') || '<p class="small muted">Nothing here.</p>'}</div>`; };
+  const body = $('queue-body'); if (!body) return;
+  body.innerHTML = `<div class="grid g3" style="align-items:start">${col(['new'], 'To pay', 'Guest pays at the counter. Tap "Take payment".')}${col(['paid'], 'Being made', 'Paid. Tap Ready when the drinks are on the counter.')}${col(['ready', 'collected', 'cancelled', 'expired'], 'Ready and done', 'Guests see "Ready" on their phone.')}</div>`;
+}
+function queueCard(g) {
+  const mins = Math.round((Date.now() - new Date(g.created_at)) / 60000);
+  return `<div class="fb-card" style="padding:12px;margin-bottom:10px;${['collected', 'cancelled', 'expired'].includes(g.status) ? 'opacity:.55' : ''}">
+    <div class="row"><b style="font-size:24px">#${esc(g.code)}</b><span>${esc(g.name)}</span><span class="spacer"></span><span class="pill ${GQ[g.status][1]}">${GQ[g.status][0]}</span></div>
+    <div class="small muted">${mins < 1 ? 'Just now' : mins + ' min ago'}, ${inr(g.total)}${g.receipt_no ? `, bill ${esc(g.receipt_no)}` : ''}</div>
+    <ul style="margin:6px 0 6px 18px;padding:0">${(g.items || []).map(i => `<li>${esc(i.name)}${(i.addons || []).length ? ` <span class="small muted">+ ${esc(i.addons.map(a => a.name).join(', '))}</span>` : ''}</li>`).join('')}</ul>
+    ${g.note ? `<div class="small">📝 ${esc(g.note)}</div>` : ''}${g.cancel_reason ? `<div class="small muted">${esc(g.cancel_reason)}</div>` : ''}
+    ${g.cup_photo_url ? `<img src="${esc(g.cup_photo_url)}" alt="Cup" style="width:64px;height:64px;object-fit:cover;border-radius:10px;margin-top:6px">` : ''}
+    <div class="row" style="margin-top:8px;flex-wrap:wrap">
+      ${g.status === 'new' ? `<button class="btn berry sm" onclick="takeGuestPayment('${esc(g.id)}')">Take payment</button><button class="btn ghost sm" onclick="cancelGuest('${esc(g.id)}')">Cancel</button>` : ''}
+      ${g.status === 'expired' ? `<button class="btn ghost sm" onclick="takeGuestPayment('${esc(g.id)}')">Guest is here: take payment</button>` : ''}
+      ${g.status === 'paid' ? `<button class="btn berry sm" onclick="guestStatus('${esc(g.id)}','ready')">Ready</button>` : ''}
+      ${g.status === 'ready' ? `<button class="btn sm" onclick="guestStatus('${esc(g.id)}','collected')">Collected</button><a class="btn ghost sm" target="_blank" rel="noopener" href="https://wa.me/91${esc(g.phone)}?text=${encodeURIComponent(`Hi ${g.name}, your Be the Juice order #${g.code} is ready at the counter!`)}">WhatsApp them</a>` : ''}
+    </div></div>`;
+}
+async function guestStatus(id, st, reason) {
+  const { error } = await meRpc('set_guest_order_status', { p_id: id, p_status: st, p_reason: reason || null });
+  if (error) return toast(error.message, 'err'); pollQueue(true);
+}
+async function cancelGuest(id) {
+  const why = await promptBox('Cancel this order?', 'The guest sees your reason on their phone.', 'Reason', 'Cancel order');
+  if (why) guestStatus(id, 'cancelled', why);
+}
+async function takeGuestPayment(id) {
+  const g = state.queue.list.find(x => x.id === id); if (!g) return;
+  if (state.cart.length && !(await confirmBox('Replace the current order?', 'The drinks already on the counter order will be removed.', 'Replace'))) return;
+  state.cart = []; state.discount = 0; state.checkoutRef = null;
+  for (const it of g.items || []) {
+    const d = state.drinks.find(x => sameId(x.id, it.drink_id));
+    if (!d) { state.cart = []; renderTicket(); return toast(`${it.name} is no longer on the menu. Cancel this order and ask the guest to order again.`, 'err'); }
+    addLine(d, (it.addons || []).map(a => ({ id: a.id, name: a.name, price: Number(a.price) })));
+  }
+  state.guestOrder = { id: g.id, code: g.code, total: Number(g.total) };
+  $('cust-phone').value = g.phone; $('cust-name').value = g.name; onPhoneInput();
+  go('pos'); openTicket();
+  if (Math.abs(totals().total - Number(g.total)) > 0.5) toast(`Prices changed since the guest ordered: they saw ${inr(g.total)}, the bill is ${inr(totals().total)}.`, 'err');
+  else toast(`Order #${g.code} loaded. Take payment as usual.`, 'ok');
+}
+async function linkGuestAfterSale(orderId) {
+  const g = state.guestOrder; state.guestOrder = null; if (!g) return;
+  const { error } = await meRpc('link_guest_order', { p_id: g.id, p_order_id: String(orderId) });
+  if (error) return toast('Bill saved, but could not mark guest order #' + g.code + ' as paid: ' + error.message, 'err');
+  toast(`Guest order #${g.code} is paid. Mark it Ready when it's made.`, 'ok'); pollQueue(true);
+}
+async function toggleGuestOrdering(id, on) {
+  const { error } = await db.from('stores').update({ guest_ordering: on }).eq('id', id);
+  if (fail(error, 'Updating outlet')) return;
+  await loadStores(); toast(on ? 'Guest ordering is on. Print the QR code for the counter.' : 'Guest ordering is off', 'ok');
+  if (on) guestQR(id); if (state.view === 'queue') RENDER.queue(); else if (state.view === 'stores') RENDER.stores();
+}
+function guestQR(id) {
+  const s = storeById(id), url = guestURL(id);
+  openModal(`<h2>Order from your phone</h2><p class="sub">${esc(s?.name || '')}. Print this and put it on the counter${isEvent(s) ? ' and around the stall' : ''}.</p>
+    <div style="text-align:center"><div id="gq" style="display:inline-block;padding:14px;background:#fff;border-radius:16px"></div>
+      <div class="small" style="margin-top:8px;word-break:break-all"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></div></div>
+    <div class="row" style="margin-top:10px">${s?.guest_ordering ? '<span class="pill ok">Taking orders</span>' : '<span class="pill low">Switched off</span>'}<span class="spacer"></span>
+      ${can('outlets') ? `<button class="btn ghost sm" onclick="toggleGuestOrdering('${esc(id)}', ${!s?.guest_ordering})">${s?.guest_ordering ? 'Turn off' : 'Turn on'}</button>` : ''}</div>
+    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Close</button><button class="btn berry" onclick="printQR('${esc(id)}')">Print</button></div>`);
+  new QRCode($('gq'), { text: url, width: 220, height: 220, correctLevel: QRCode.CorrectLevel.M });
+}
+function printQR(id) {
+  const s = storeById(id), img = $('gq')?.querySelector('img')?.src || $('gq')?.querySelector('canvas')?.toDataURL(), w = window.open('', '_blank');
+  if (!w) return toast('Your browser blocked the print window. Allow pop-ups for this site.', 'err');
+  w.document.write(`<html><head><title>Order here</title></head><body style="font-family:system-ui,sans-serif;text-align:center;padding:40px">
+    <div style="font-size:40px;font-weight:800">Be <span style="color:#EE3F7F">the Juice</span></div><div style="font-size:28px;margin:10px 0 24px">Skip the queue. Scan to order.</div>
+    <img src="${img}" style="width:320px;height:320px"><div style="font-size:20px;margin-top:20px">${esc(s?.name || '')}</div><div style="color:#666;margin-top:6px">Pay at the counter when you collect</div>
+    <script>setTimeout(()=>print(),300)<\/script></body></html>`); w.document.close();
+}
+
+/* =========================================================
+   CUP PHOTO after a sale
+   ========================================================= */
+async function snapCup(input) {
+  const f = input.files[0]; if (!f || !state.lastOrder) return;
+  const btn = $('cup-btn'); btn.disabled = true; btn.textContent = 'Saving photo…';
+  try {
+    const dataUrl = await imageToDataURL(f, 900, 0.8), name = `${state.lastOrder.order.receipt_no || 'cup'}_${Date.now()}.jpg`.replace(/[^\w.-]/g, '_');
+    const { error } = await db.storage.from('cup-photos').upload(name, dataURLtoBlob(dataUrl), { contentType: 'image/jpeg' });
+    if (error) throw new Error(error.message);
+    const url = db.storage.from('cup-photos').getPublicUrl(name).data.publicUrl;
+    const r = await meRpc('set_cup_photo', { p_order_id: String(state.lastOrder.order.id), p_url: url });
+    if (r.error) throw new Error(r.error.message);
+    state.lastOrder.cup = url;
+    $('cup-prev').innerHTML = `<img src="${dataUrl}" alt="Cup" style="width:100%;max-height:220px;object-fit:cover;border-radius:14px">`;
+    $('wa-bill').href = waBillHref(); btn.textContent = '📸 Retake photo'; btn.disabled = false;
+    toast('Photo added. It goes with the WhatsApp bill.', 'ok');
+  } catch (e) { btn.disabled = false; btn.textContent = '📸 Photo of the cup'; toast('Photo not saved: ' + e.message, 'err'); }
+}
+
+/* =========================================================
+   DIET TAGS
+   ========================================================= */
+const ALLERGENS = [['dairy', 'Dairy'], ['nuts', 'Nuts'], ['gluten', 'Gluten'], ['soy', 'Soy'], ['sesame', 'Sesame']];
+const dietTags = d => [d.is_vegan === true ? '🌱 Vegan' : '', d.no_added_sugar === true ? 'No added sugar' : '', (d.allergens || []).length ? 'Contains ' + d.allergens.join(', ') : ''].filter(Boolean);
+const triSel = (id, v) => `<select class="input" id="${id}"><option value="" ${v == null ? 'selected' : ''}>Not set</option><option value="1" ${v === true ? 'selected' : ''}>Yes</option><option value="0" ${v === false ? 'selected' : ''}>No</option></select>`;
+const triVal = id => $(id).value === '' ? null : $(id).value === '1';
+async function dietFromRecipe(i) {
+  const d = state.drinks[i], inv = (d.recipe_items || []).map(r => r.inventory_id);
+  if (!inv.length) return toast('This drink has no recipe yet. Set it in Recipes, or tick the tags yourself.', 'err');
+  const { data: rows } = await db.from('inventory').select('id, item_key').in('id', inv);
+  const keys = (rows || []).map(r => r.item_key).filter(Boolean);
+  const { data: items } = await db.from('stock_items').select('key, is_vegan, has_added_sugar, allergens').in('key', keys);
+  if (!(items || []).length) return toast('No ingredient details found for this recipe', 'err');
+  $('d-vegan').value = items.every(x => x.is_vegan !== false) ? '1' : '0';
+  $('d-sugar').value = items.some(x => x.has_added_sugar) ? '0' : '1';
+  const al = new Set(items.flatMap(x => x.allergens || [])); document.querySelectorAll('.d-al').forEach(c => c.checked = al.has(c.value));
+  toast('Filled from the recipe. Check and save.', 'ok');
+}
+
+/* =========================================================
    USERS & ACCESS (admin only). Every change is checked and
    logged inside the database.
    ========================================================= */
@@ -3684,6 +4239,8 @@ function myAccountModal(force = false) {
     ${force ? '' : `<div class="fb-card"><div class="small muted">Your outlets</div><b>${esc(storesText({ ...me, store_ids: me.store_ids || [] }, 99))}</b>
       <div class="small muted" style="margin-top:10px">What you can do</div><div class="small">${isAdmin() ? 'Everything (admin)' : (me.permissions || []).map(p => esc(permName[p] || p)).join(', ')}</div>
       ${can('expense_approve') && !isAdmin() ? `<div class="small muted" style="margin-top:10px">You can approve bills up to</div><b>${me.approval_limit != null ? inr(me.approval_limit) : 'any amount'}</b>` : ''}</div>
+      <div class="field" style="margin-top:14px"><label for="my-def">The app opens on</label>
+        <select class="input" id="my-def" onchange="setDefaultStore(this.value)"><option value="">Pick automatically</option>${state.stores.filter(s => s.is_active !== false && !isEvent(s) && inScope(s.id)).map(s => `<option value="${esc(s.id)}" ${sameId(s.id, me.store_id) ? 'selected' : ''}>${storeEmoji(s)} ${esc(s.name)}</option>`).join('')}</select></div>
       <div id="my-slips"></div>
       <h3 style="margin:16px 0 8px">Change your PIN</h3>`}
     <div class="grid g2" style="gap:10px">${pinField('mp-new', 'New PIN')}${pinField('mp-new2', 'Type it again')}</div>
@@ -4414,6 +4971,7 @@ function makeDemoClient() {
         t.lines.forEach(l => dMove(t.from_store, l.item_key, l.qty, 'transfer_back', a.p_reason, s.name, l.unit_cost)); t.status = 'cancelled'; return { data: null, error: null }; }
       if (fn === 'count_stock') { const s = needS(['stock']), p = a.p; let n = 0; (p.counts || []).forEach(c => { const d = c.qty - haveD(p.store_id, c.item_key); if (d) { dMove(p.store_id, c.item_key, d, p.reason === 'opening' ? 'opening' : 'count', p.reason === 'opening' ? 'Opening stock' : 'Stock count', s.name); n++; } }); return { data: { changed: n }, error: null }; }
       if (fn === 'record_waste') { const s = needS(['stock', 'pos']), p = a.p; chkLines(p.lines); p.lines.forEach(l => dMove(p.store_id, l.item_key, -l.qty, 'waste', l.reason || 'Wasted', s.name)); return { data: { lines: p.lines.length }, error: null }; }
+      if (fn === 'set_my_default_store') { const s = check(a.p_staff_id, a.p_pin); s.store_id = a.p_store_id || null; return { data: null, error: null }; }
       if (fn === 'stock_item_usage') { check(a.p_admin_id, a.p_admin_pin, true);
         return { data: a.p_keys.map(k => { const it = itD(k); if (!it) return null; const rows = T.inventory.filter(v => v.item_key === k), ids = rows.map(v => v.id);
           return { key: k, name: it.name, unit: it.unit, kind: it.kind, places: rows.filter(v => v.stock_qty).length, qty: sum(rows, v => v.stock_qty),
